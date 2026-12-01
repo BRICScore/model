@@ -215,3 +215,6 @@ model/scaler.pkl
 confusion_matrix.jpg
 temp.jpg
 *.jpg
+results/loso/loso_gender.json
+results/loso/loso_height.json
+results/loso/loso_weight.json
