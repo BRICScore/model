@@ -13,8 +13,9 @@ from torch import nn
 from sklearn.metrics import ConfusionMatrixDisplay
 from sklearn.metrics import confusion_matrix
 
-from specific_features_classifier import feature_loading, establish_best_features, choose_class_features, FeatureData
+from specific_features_classifier import feature_loading, parse_k, establish_best_features2, choose_class_features, FeatureData
 
+import argparse
 import json
 import os
 import sklearn
@@ -24,22 +25,27 @@ RAW_PATH = '/data/raw'
 EPOCHS = 10_000
 
 def hdbscan():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("-k", type=parse_k, default=2,
+                        help="Liczba cech w kombinacji (1-5, domyślnie 2)")
+    args = parser.parse_args()
+    k = args.k
     print(sklearn.__version__)
     feature_data = FeatureData()
 
     feature_data.features = feature_loading(feature_data)
     cov_matrix = np.cov(feature_data.features_scaled, rowvar=False)
 
-    best_pair, best_value = establish_best_features(feature_data=feature_data, cov=cov_matrix)
-    chosen_pair = choose_class_features(feature_data=feature_data, best_pair=best_pair)
+    best_combo, best_value = establish_best_features2(feature_data=feature_data, top_k=k, k=k)
+    chosen_combo = choose_class_features(feature_data=feature_data, best_combo=best_combo, k=k)
 
-    X = feature_data.features[:, [chosen_pair[0], chosen_pair[1]]]
+    X = feature_data.features[:, list(chosen_combo)]
 
     X_scaled = StandardScaler().fit_transform(X)
 
     # Perform HDBSCAN clustering
     model = HDBSCAN(
-        min_cluster_size=10,
+        min_cluster_size=5,
         min_samples=5
     )
 
@@ -52,6 +58,9 @@ def hdbscan():
     print(f"Number of clusters: {n_clusters}")
     print(f"Noise points: {n_noise}")
     print(f"Total points: {len(labels)}")
+
+    if k != 2:
+        return
 
     fig, axes = plt.subplots(1, 2, figsize=(16, 7))
 
@@ -67,8 +76,8 @@ def hdbscan():
         )
 
     axes[0].set_title("Original Labels")
-    axes[0].set_xlabel(f"Feature {feature_data.feature_keys[chosen_pair[0]]}")
-    axes[0].set_ylabel(f"Feature {feature_data.feature_keys[chosen_pair[1]]}")
+    axes[0].set_xlabel(f"Feature {feature_data.feature_keys[chosen_combo[0]]}")
+    axes[0].set_ylabel(f"Feature {feature_data.feature_keys[chosen_combo[1]]}")
 
     # Sort legend alphabetically
     handles, legend_labels = axes[0].get_legend_handles_labels()
@@ -99,8 +108,8 @@ def hdbscan():
         )
 
     axes[1].set_title("HDBSCAN Clusters")
-    axes[1].set_xlabel(f"Feature {feature_data.feature_keys[chosen_pair[0]]}")
-    axes[1].set_ylabel(f"Feature {feature_data.feature_keys[chosen_pair[1]]}")
+    axes[1].set_xlabel(f"Feature {feature_data.feature_keys[chosen_combo[0]]}")
+    axes[1].set_ylabel(f"Feature {feature_data.feature_keys[chosen_combo[1]]}")
     axes[1].legend(title="Cluster")
     axes[1].grid(alpha=0.2)
 

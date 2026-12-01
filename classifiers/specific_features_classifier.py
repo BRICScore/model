@@ -34,6 +34,19 @@ class FeatureData():
         self.person_indices = {} # dictionary holding arrays of indices in feature data for people
         self.person_initials = [] # array holding all ids for labels in legend
 
+import argparse
+
+def parse_k(value: str) -> int:
+    try:
+        k = int(value)
+    except ValueError:
+        print(f"Nieprawidłowa wartość k='{value}', ustawiam k = 2")
+        return 2
+    if not 1 <= k <= 5:
+        print(f"k={k} poza zakresem 1-5, ustawiam k = 2")
+        return 2
+    return k
+
 def parse_features_line(line, feature_data, filename, metadata, chosen_label):
     feature_vector = []
     temp = filename.split('_') # TODO
@@ -63,9 +76,8 @@ def parse_features_line(line, feature_data, filename, metadata, chosen_label):
     feature_data.feature_index += 1
     return feature_vector
 
-def feature_loading(feature_data):
+def feature_loading(feature_data, chosen_label="person_id"):
     features = []
-    chosen_label = "person_id"
     last_filename: str = 'extracted_features.jsonl'
     with os.scandir(FEATURES_PATH) as es:
         metadata: dict
@@ -118,20 +130,87 @@ def create_indices_for_features(feature_data, filename):
             feature_data.feature_keys[i] = key
             i += 1
 
-def establish_best_features(feature_data: FeatureData, cov: np.ndarray) -> tuple[tuple[int, int], float]:
-    cov_matrix = np.cov(feature_data.features_scaled, rowvar=False)
+def establish_best_features(feature_data: FeatureData, cov: np.ndarray, top_k: int = 10, label: str = "person_id") -> tuple[tuple[int, int], float]:
     n = feature_data.features.shape[1]
-    best_pair = (-1, -1)
-    best_value = -np.inf
+    names = feature_data.feature_keys
+    results = []
 
     for i in range(n):
         for j in range(i + 1, n):
             val = cov[i, i] + cov[j, j] + 2 * cov[i, j]
-            if val > best_value:
-                best_value = val
-                best_pair = (i, j)
+            results.append(((i, j), val))
 
+    results.sort(key=lambda x: x[1], reverse=True)
+
+    print(f"Top {top_k} par cech:")
+    for rank, ((i, j), val) in enumerate(results[:top_k], start=1):
+        print(f"{rank:2d}. {names[i]} {i} + {names[j]} {j}  value = {val:.6f}")
+
+    best_pair, best_value = results[0]
     return best_pair, best_value
+
+from itertools import combinations
+
+def establish_best_features2(feature_data: FeatureData, top_k: int = 10, k: int = 2,
+                             label_name: str = "person\\_id") -> tuple[tuple[int, ...], float]:
+    X = np.asarray(feature_data.features_scaled, dtype=float)
+    n_features = X.shape[1]
+    names = feature_data.feature_keys
+    global_mean = X.mean(axis=0)
+
+    S_w = np.zeros((n_features, n_features))
+    S_b = np.zeros((n_features, n_features))
+
+    for person in feature_data.person_initials:
+        idx = feature_data.person_indices[person]
+        X_c = X[idx]
+        if len(X_c) == 0:
+            continue
+        mu_c = X_c.mean(axis=0)
+        centered = X_c - mu_c
+        S_w += centered.T @ centered
+        diff = (mu_c - global_mean).reshape(-1, 1)
+        S_b += len(X_c) * (diff @ diff.T)
+
+    eps = 1e-9 * np.trace(S_w) / n_features
+    results = []
+
+    for combo in combinations(range(n_features), k):
+        sel = np.ix_(combo, combo)
+        Sw_k = S_w[sel] + eps * np.eye(k)
+        Sb_k = S_b[sel]
+        val = float(np.trace(np.linalg.solve(Sw_k, Sb_k)))
+        results.append((combo, val))
+
+    results.sort(key=lambda x: x[1], reverse=True)
+
+    print(f"Top {top_k} kombinacji {k} cech (kryterium Fishera):")
+    for rank, (combo, val) in enumerate(results[:top_k], start=1):
+        label = " + ".join(f"{names[i]} {i}" for i in combo)
+        print(f"{rank:2d}. {label}  value = {val:.6f}")
+
+    # --- gotowa tabela LaTeX do wklejenia ---
+    fmt = lambda v: f"{v:.4f}".replace(".", ",")
+    tex = lambda s: str(s).replace("_", "\\_")
+    print("\n% --- TABELA DO SKOPIOWANIA ---")
+    print("\\begin{table}[H]")
+    print("    \\centering")
+    print(f"    \\caption{{Najlepsze kombinacje {k} cech według kryterium Fishera -- etykieta \\texttt{{{label_name}}}}}")
+    print("    \\small")
+    print("    \\begin{tabular}{|c|>{\\raggedright\\arraybackslash}p{0.65\\textwidth}|r|}")
+    print("        \\hline")
+    print("        \\textbf{Nr} & \\textbf{Kombinacja cech} & \\textbf{$J$} \\\\")
+    print("        \\hline")
+    for rank, (combo, val) in enumerate(results[:top_k], start=1):
+        feats = ", ".join(f"\\texttt{{{tex(names[i])}}}" for i in combo)
+        print(f"        {rank} & {feats} & {fmt(val)} \\\\")
+        print("        \\hline")
+    print("    \\end{tabular}")
+    print("\\end{table}")
+    print("% --- KONIEC TABELI ---")
+
+    best_combo, best_value = results[0]
+    return best_combo, best_value
 
 def SVM_classification(feature_data: FeatureData, best_pair: tuple[int, int]):
     one, two = feature_data.feature_keys[best_pair[0]], feature_data.feature_keys[best_pair[1]]
@@ -292,31 +371,52 @@ def NN_classification(feature_data: FeatureData, best_pair: tuple[int, int]) -> 
         plt.title("Classes + Misclassified Points for chosen best 2 features")
         plt.show()
 
-def choose_class_features(feature_data, best_pair):
-    chosen_pair: tuple[int, int]
+def choose_class_features(feature_data, best_combo, k: int = 2) -> tuple[int, ...]:
     if feature_data.feature_count is None:
         feature_data.feature_count = 0
     for i in range(feature_data.feature_count):
         print(f"{feature_data.feature_keys[i]}, {i}")
 
+    example = " ".join(["x", "y", "z", "w", "v"][:k])
+    best_names = ", ".join(feature_data.feature_keys[i] for i in best_combo)
+    raw = input(f'Pick {k} features: "{example}". If none are picked, the best ones are used ({best_names}): ')
+
     try:
-        choice = input(f'Pick two features: \"x y\", if none are picked, two best are chosen: ').split()
-        chosen_pair = (int(choice[0]),int(choice[1]))
-    except:
-        chosen_pair = best_pair
-    return chosen_pair
+        chosen = tuple(int(c) for c in raw.split())
+    except ValueError:
+        print("Invalid input, using the best features.")
+        return tuple(best_combo)
+
+    if len(chosen) != k:
+        if chosen:
+            print(f"Expected {k} features, got {len(chosen)}. Using the best features.")
+        return tuple(best_combo)
+    if len(set(chosen)) != k:
+        print("Features must be different. Using the best features.")
+        return tuple(best_combo)
+    if any(not 0 <= i < feature_data.feature_count for i in chosen):
+        print(f"Indices must be between 0 and {feature_data.feature_count - 1}. Using the best features.")
+        return tuple(best_combo)
+
+    return chosen
 
 def specific_features_classifier():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("-k", type=parse_k, default=2,
+                        help="Liczba cech w kombinacji (1-5, domyślnie 2)")
+    args = parser.parse_args()
+    k = args.k
     feature_data = FeatureData()
 
     feature_data.features = feature_loading(feature_data)
     cov_matrix = np.cov(feature_data.features_scaled, rowvar=False)
-    best_pair, best_value = establish_best_features(feature_data=feature_data, cov=cov_matrix)
+    best_combo, best_value = establish_best_features(feature_data=feature_data, cov=cov_matrix)
     # SVM_classification(feature_data=feature_data, best_pair=best_pair)
 
-    chosen_pair = choose_class_features(feature_data=feature_data, best_pair=best_pair)
+    chosen_combo = choose_class_features(feature_data=feature_data, best_combo=best_combo, k=k)
 
-    NN_classification(feature_data=feature_data, best_pair=chosen_pair)
+    if k == 2:
+        NN_classification(feature_data=feature_data, best_pair=(chosen_combo[0],chosen_combo[1]))
 
 def main():
     specific_features_classifier()

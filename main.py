@@ -167,7 +167,9 @@ class MainWindow(QWidget):
         def download_measurements():
             download_from_db()
         def plot_identified_signal(file, data):
-            to_plot = Path(f"./data/identifier/clean/{file.split(".")[0]}_0.jsonl")
+            temp = file.split(".")
+            temp.pop()
+            to_plot = Path(f"./data/identifier/clean/{".".join(temp)}_0.jsonl")
             with open(to_plot, "r") as f:
                 record = f.readline()
                 while record:
