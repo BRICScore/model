@@ -28,6 +28,7 @@ from model.data_containers.model_data import ModelData
 from model.model.brics_model import BRICSModel
 from model.model.train_model import train_model
 from model.model.train_model_numeric import train_model as train_model_numeric
+from model.model.evaluate_loso import run_loso, SUPPORTED_TYPES as LOSO_SUPPORTED_TYPES
 
 class MainWindow(QWidget):
     def __init__(self):
@@ -121,6 +122,7 @@ class MainWindow(QWidget):
         self.load_model_button = QPushButton("Load Model")
         self.download_button = QPushButton("Download Measurements")
         self.identification_button = QPushButton("Identification")
+        self.loso_button = QPushButton("Evaluate (leave-one-subject-out)")
 
         # Binding functions <----------------------------------------------------
         def train_and_load_model():
@@ -146,6 +148,35 @@ class MainWindow(QWidget):
             if reply == QMessageBox.StandardButton.Yes:
                 if self.model_data:
                     self.model_data.model_wrapper.save_model(filepath=Path("model/model/model"))
+        def evaluate_loso_model():
+            training_type = str(self.train_dropdown.currentText())
+            if training_type not in LOSO_SUPPORTED_TYPES:
+                QMessageBox.information(
+                    self,
+                    "LOSO evaluation",
+                    "Leave-one-subject-out evaluation is available for Gender, Height and Weight.\n"
+                    "Identification cannot be evaluated on persons unseen during training."
+                )
+                return
+            self.result_label.setText(f"Running LOSO evaluation for {training_type}...")
+            self.result_label.repaint()
+            QApplication.processEvents()
+            result = run_loso(training_type, plot_path=Path("confusion_matrix.jpg"))
+            s = result.summary
+            if training_type == "Gender":
+                text = (f"LOSO Gender | segments: acc {s['segment_accuracy']*100:.1f}% | "
+                        f"persons (vote): {s['person_correct']} = {s['person_accuracy (majority vote)']*100:.1f}% "
+                        f"(baseline {s['baseline_person_accuracy (majority class of training persons)']*100:.1f}%)")
+            else:
+                text = (f"LOSO {training_type} | RMSE {s['segment_RMSE']:.2f} "
+                        f"(baseline {s['baseline_segment_RMSE (mean of training persons)']:.2f}) | "
+                        f"person RMSE {s['person_RMSE (mean of segment predictions)']:.2f} "
+                        f"(baseline {s['baseline_person_RMSE']:.2f})")
+            self.result_label.setText(text)
+            pixmap = QPixmap("confusion_matrix.jpg")
+            self.plot_label.clear()
+            self.plot_label.setPixmap(pixmap)
+            self.plot_label.repaint()
         def load_model_from_file():
             result: Optional[str]
             if not self.model_data:
@@ -167,7 +198,9 @@ class MainWindow(QWidget):
         def download_measurements():
             download_from_db()
         def plot_identified_signal(file, data):
-            to_plot = Path(f"./data/identifier/clean/{file.split(".")[0]}_0.jsonl")
+            temp = file.split(".")
+            temp.pop()
+            to_plot = Path(f"./data/identifier/clean/{".".join(temp)}_0.jsonl")
             with open(to_plot, "r") as f:
                 record = f.readline()
                 while record:
@@ -234,6 +267,7 @@ class MainWindow(QWidget):
         self.load_button.clicked.connect(get_files)
         self.download_button.clicked.connect(download_measurements)
         self.identification_button.clicked.connect(identify)
+        self.loso_button.clicked.connect(evaluate_loso_model)
         #self.identification_button.clicked.connect(identify_gender)
         #-------------------------------------------------------------------------
 
@@ -278,6 +312,7 @@ class MainWindow(QWidget):
             self.load_model_button,
             self.download_button,
             self.identification_button,
+            self.loso_button,
         ]:
             btn.setStyleSheet(button_style)
             btn.setMinimumHeight(50)
@@ -294,6 +329,7 @@ class MainWindow(QWidget):
         right_panel.addWidget(self.load_model_button)
         right_panel.addWidget(self.download_button)
         right_panel.addWidget(self.identification_button)
+        right_panel.addWidget(self.loso_button)
         right_panel.addStretch()
 
         # add layout to main window

@@ -110,19 +110,27 @@ class BRICSModelWrapper:
         measurement_data.metadata = measurement_metadata    
 
         initial_data_processing(
-            BRV_measurement_data = measurement_data, 
-            target_adc = TARGET_ADC, 
-            plot_enabled = False
+            BRV_measurement_data=measurement_data,
+            target_adc=TARGET_ADC,
+            plot_enabled=False
         )
-        measurement_metadata.filepath_raw = Path(input_file)
-        split_data_into_segments(Path(input_file), measurement_data.data_clean)
+        print("po initial_data_processing:", len(measurement_data.data_clean.adc_data))
+
+        measurement_data.metadata.filepath_raw = Path(input_file)
         measurement_data.metadata.filepath_clean = Path(f"./data/identifier/clean/{filename}")
+        split_data_into_segments(Path(input_file), measurement_data.data_clean)
+        clean_path = measurement_data.metadata.filepath_clean
+        print("plik clean:", clean_path, "istnieje:", clean_path.exists(),
+              "rozmiar:", clean_path.stat().st_size if clean_path.exists() else None)
+
         extract_features(
-            measurement_data=measurement_data, 
-            features_path=str(IDENTIFIER_FEATURES_PATH), 
-            results_path=str(IDENTIFIER_RESULTS_PATH), 
+            measurement_data=measurement_data,
+            features_path=str(IDENTIFIER_FEATURES_PATH),
+            results_path=str(IDENTIFIER_RESULTS_PATH),
             model_flag=True
         )
+        print("plik cech:", IDENTIFIER_FEATURES_PATH,
+              "rozmiar:", Path(IDENTIFIER_FEATURES_PATH).stat().st_size)
 
         features_tensor = load_inference_features(IDENTIFIER_FEATURES_PATH)
         return features_tensor
